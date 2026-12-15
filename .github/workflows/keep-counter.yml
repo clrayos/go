@@ -5,7 +5,9 @@
 #     after 60 days with no activity, so this keeps this job from ever being paused.
 #  3. Checks the daily visit/print counters. If there has been nothing for 14 days, it opens an issue that
 #     mentions @clrayos (GitHub notifies the owner by email and in the GitHub app), and closes it when activity returns.
-#  4. If anything here fails, it opens an issue about that too.
+#  4. If the counter service is down, it retries for a while and stays quiet; after 3 days in a row it opens an issue.
+#  5. If anything else here fails, it opens an issue about that too.
+# Only runs in the private clrayos/go-source. build.py copies this file to the public repo, where the job is skipped.
 name: Keep am.go alive
 on:
   schedule:
@@ -16,13 +18,15 @@ permissions:
   issues: write
 jobs:
   keep-alive:
+    if: github.repository == 'clrayos/go-source'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Read every counter (restarts their 6-month timer)
         run: |
           for K in live guestbook-live saved print4x6 share-photo saved-video; do
-            curl -sS "https://abacus.jasoncameron.dev/get/archivedmoments-go/$K"; echo; sleep 1
+            curl -sS -m 60 "https://abacus.jasoncameron.dev/get/archivedmoments-go/$K" || true; echo; sleep 1
           done
       - name: Monthly heartbeat (stops GitHub pausing this job)
         run: |
@@ -38,6 +42,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/activity_check.py
+      - name: Remember how many days the counter service has been down
+        run: |
+          git add -A .github/outage.txt 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "keep-alive: update counter service outage days"
+            git push
+          fi
       - name: Alert if this job failed
         if: failure()
         env:
